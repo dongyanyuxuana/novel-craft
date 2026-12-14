@@ -255,8 +255,11 @@ def main():
             errors.append("script_pass=true 但当章草稿/正文都不存在")
         else:
             chk = Path(__file__).resolve().with_name("check-chapter.py")
-            r = subprocess.run([sys.executable, str(chk), str(target), "--min-words", str(min_words)],
-                               capture_output=True, text=True)
+            cmd = [sys.executable, str(chk), str(target), "--min-words", str(min_words)]
+            rt_for_script = find_chapter(root / "审查", cur, must_contain="审查表") if cur else None
+            if rt_for_script is not None:
+                cmd += ["--review-file", str(rt_for_script)]
+            r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode != 0:
                 detail = (r.stdout or r.stderr).strip().replace("\n", " | ")[:300]
                 errors.append(f"script_pass=true 但复跑 check-chapter.py 非零退出({target.name}): {detail}")
@@ -325,18 +328,57 @@ def main():
                 errors.append(f"伏笔逾期: {cells[0]}(计划第{planned}章回收,已定稿{done}章仍未收,超 {done - planned} 章,上限 {overdue_limit})")
 
     if done and audit_every > 0 and done - last_audit >= audit_every:
+        milestone = last_audit + audit_every
         audit_dir = root / "审查"
         rep = None
+        wanted = set()
+        for n_ in (milestone, done):
+            wanted.add(f"第{n_}章")
+            wanted.add(f"第{n_:03d}章")
         if audit_dir.is_dir():
             for f in sorted(audit_dir.glob("*.md")):
-                if "审计" in f.name and (f"第{done}章" in f.name or f"第{done:03d}章" in f.name):
+                if "审计" in f.name and any(w in f.name for w in wanted):
                     rep = f
                     break
         if rep is None:
-            errors.append(f"一致性审计到期(已定稿 {done} 章,last_audit={last_audit},间隔 {audit_every}),先落 审查/审计_第{done:03d}章.md 再继续")
+            errors.append(f"一致性审计到期(已定稿 {done} 章,下一里程碑第{milestone}章,last_audit={last_audit},间隔 {audit_every}),先落 审查/审计_第{milestone:03d}章.md 再继续")
+        else:
+            errors.append(f"审计报告已落盘({rep.name}),但状态 last_audit_chapter={last_audit} 未更新为里程碑 {milestone},更新状态后复跑")
 
-    if rounds > max_rounds and not g("reviewer_pass"):
-        errors.append(f"返工已超上限({rounds}轮大于{max_rounds}轮)且未通过:停在本步交作者裁决")
+    # 返工轮次与审查表对账(有审查表且含机读轮次时必须一致)。
+    rt_any = find_chapter(root / "审查", cur, must_contain="审查表") if cur else None
+    if rt_any is not None:
+        rm = re.search(r"返工轮次\s*[:：]\s*(\d+)", read_text(rt_any))
+        if rm and int(rm.group(1)) != rounds:
+            errors.append(f"review_rounds_this_chapter={rounds} 与审查表返工轮次={rm.group(1)} 不一致")
+
+    # 作者裁决状态机:第 max_review_rounds 轮返工审查仍不通过即升级交作者裁决。
+    # rounds 计数:初审失败=0,第1轮返工后审查失败=1,第2轮失败=2(=上限)。
+    awaiting_raw = st.get("awaiting_author_decision", False)
+    awaiting = (awaiting_raw is True) or str(awaiting_raw).strip().lower() == "true"
+    decision = str(st.get("author_decision", "") or "").strip()
+    decision_round = to_int(st, "author_decision_round", errors, 0)
+    if decision not in ("", "rework", "waive_to_warning"):
+        errors.append(f"author_decision 非法: {decision!r} (只能是空|rework|waive_to_warning)")
+    if awaiting and decision:
+        errors.append("awaiting_author_decision=true 时 author_decision 必须为空;裁决后置 awaiting=false 并记录裁决")
+    if awaiting and g("reviewer_pass"):
+        errors.append("awaiting_author_decision=true 但 reviewer_pass=true,状态不一致")
+    if decision and decision_round > rounds:
+        errors.append(f"author_decision_round={decision_round} 大于 review_rounds_this_chapter={rounds},裁决轮次不一致")
+    if rounds >= max_rounds and not g("reviewer_pass"):
+        if awaiting:
+            errors.append(f"返工已达上限({rounds}/{max_rounds}轮)仍未通过:等待作者裁决(awaiting_author_decision=true),禁止定稿")
+        elif decision == "rework" and decision_round == rounds:
+            pass  # 作者已授权额外一轮返工,进行中
+        elif decision == "waive_to_warning":
+            errors.append("作者已裁决 waive_to_warning:审查官须修订审查表(争议必改降级登记 issues、必改未处理=0、结论通过)后才可置 reviewer_pass=true")
+        elif decision == "rework":
+            errors.append(f"返工已达上限({rounds}/{max_rounds}轮)且上轮裁决(author_decision_round={decision_round})已消耗:再次交作者裁决(awaiting_author_decision=true),禁止定稿")
+        else:
+            errors.append(f"返工已达上限({rounds}/{max_rounds}轮)仍未通过:置 awaiting_author_decision=true 交作者裁决,禁止定稿")
+    if g("reviewer_pass") and rounds > max_rounds and not awaiting and decision not in ("rework", "waive_to_warning"):
+        errors.append(f"返工超上限通过({rounds}>{max_rounds}轮)须有作者裁决记录(author_decision=rework|waive_to_warning)")
 
     if errors:
         print(f"✗ check-state 未通过({len(errors)} 项,停在当前步,按清单补产物):")

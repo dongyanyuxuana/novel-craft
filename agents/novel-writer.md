@@ -23,7 +23,7 @@ mode: subagent
 
 ## 验收门
 - `python scripts/check-chapter.py 草稿/第X章_标题.md --min-words <状态 chapter_min_words>` 退出码 0。
-- 返工:审查官必改项逐条改毕重交,轮次由主控记 `review_rounds_this_chapter`,上限 2 轮。
+- 返工:审查官必改项逐条改毕重交,轮次由主控记 `review_rounds_this_chapter`(与审查表 `返工轮次` 一致),上限 2 轮;第 2 轮复审仍不过停步交作者裁决,作者裁决 `rework` 后才再返一轮。章首/章末标记警告项须在构师备注登记,不得自称豁免——豁免只有审查官能在审查表写理由。
 
 ## 失败回流
 - 脚本非零 → 按命中行改后重跑,不许带错交审。
