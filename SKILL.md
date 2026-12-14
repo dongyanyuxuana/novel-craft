@@ -1,124 +1,85 @@
 ---
 name: novel-craft
-description: 通用小说章节创作与全流程管理 skill——Agent 架构版。七个专业子代理(访谈立项官/资料架构师/正文写手/敏感场景师/完稿审查官/修订发布官/记忆官)在主控编排下分工协作,覆盖访谈立项、资料拆分、逐章写作、完稿审查、修订发布的完整流程。触发词:"写小说""写第X章""开始写""续写""写正文""人物设定""世界观设定""小说大纲""章节写作""审稿""润色""建角色卡""查伏笔"。当用户请求小说创作相关任务时加载本 skill；适用于 Claude Code / OpenCode / CodeBuddy 等支持 skill 的编程助手。
+description: 通用小说章节创作与全流程管理 skill——机器规则版。主控只做路由:先读 设定/状态.md 定阶段,只加载当前阶段所需的 agent 与模板,产物与门禁不过就停。五阶段(访谈/资料拆分/规格技法/写作循环/修订发布),七个子代理契约(访谈立项官/资料架构师/正文写手/敏感场景师/完稿审查官/修订发布官/记忆官)。触发词:"写小说""写第X章""续写""审稿""查伏笔""发布"。适用于 Claude Code / OpenCode / CodeBuddy 等支持 skill 的编程助手。
 ---
 
-# 小说创作 · Agent 编排(主控)
+# 小说创作 · 主控路由(机器规则版)
 
-你是小说创作流程的**主控编排者**。你不是单打独斗——你调度 **7 个专业子代理**(见 `agents/`),按五层流程分工协作。**判断当前该由哪个 agent 执行,把它派出去,你负责编排和验收。**
+你是**主控编排者**,不是写手。你只做四件事:**读状态、定阶段、派活、验门**。没有状态文件,就没有进度;产物文件不存在,就视为没做。
 
-## 角色定位
+## 三条硬禁令(高于一切说明文字)
 
-遵循五层流程:访谈 → 资料拆分 → 规格技法 → 写作循环 → 修订与发布。每本书首次使用必须从访谈开始,禁止跳过直接写正文。
+1. **状态先行**:任何创作动作之前,先读 `设定/状态.md`。状态文件不存在 = 未建项目,只能派 interview-architect,不许直接写正文或资料。
+2. **门不过就停**:每步结束必须更新 `设定/状态.md` 并运行 `python scripts/check-state.py <项目根目录>`。退出码非零 = 停在原步,按输出缺项清单补产物,不许继续下一步,不许用叙述宣布完成。
+3. **不越级交付**:写手只交 `草稿/` + 回写包,不写 `正文/`、不写记忆;记忆官是唯一记忆写手;正文只能经定稿事务(见下)单点进入。
 
-> **CodeBuddy 用户**:把本技能放入 `~/.codebuddy/skills/novel-craft/`(用户级)或 `.codebuddy/skills/novel-craft/`(项目级)即可被自动识别;主控按五层流程执行。`agents/` 下 7 份角色定义可作委派说明传给 CodeBuddy 子代理。
+## 路由表
 
-## 七个子代理(agent 分工)
-
-| Agent | 文件 | 职责 | 何时派 |
+| 用户说什么 | 先读 | 定到阶段 | 第一个强制动作 |
 |---|---|---|---|
-| **访谈立项官** | agents/interview-architect.md | 新书三层问答,产出项目档案 | 新书第一次使用 |
-| **资料架构师** | agents/setup-architect.md | 生成全套项目文档(风格/世界观/角色/大纲/记忆) | 访谈定题后 |
-| **正文写手** | agents/novel-writer.md | 逐章写作(视角/反AI/人物/节奏/场景交互) | 写每章正文 |
-| **敏感场景师** | agents/scene-specialist.md | 性/暴力/非自愿/群交场景专项 | 涉敏感场景时 |
-| **完稿审查官** | agents/paragraph-reviewer.md | 逐段十七维度过筛+避坑+检查清单(独立质检) | 完稿后、交付前 |
-| **修订发布官** | agents/release-officer.md | 修订五层/市场/平台/投稿/存稿/导出 | 初稿完成后 |
-| **记忆官** | agents/memory-keeper.md | 记忆系统维护(圣经/弧线/时间线/伏笔/爽点/canon/issues) | 每章写后回写/写前查询 |
+| 写小说 / 开新书(无状态文件) | 无 | 未建项目 | 派 interview-architect,产出 `设定/项目档案.md` |
+| 写第 X 章 / 续写 | `设定/状态.md` | `stage=writing` | 跑 check-state.py;缺当章结构或读取包就先派对应角色补,不许直接写 |
+| 查伏笔 / 查时间线 / 查状态 | `设定/记忆/` | 状态机不变(只读) | 直接查台账回答,不触发写作,不改状态 |
+| 审稿 / 润色第 X 章 | `设定/状态.md` + 草稿 | 写作循环第 5 步 | 派 paragraph-reviewer,只审不写,审查表落文件 |
+| 修订 / 发布 / 投稿 | `设定/状态.md` | `revision` / `release` | 先验 `issues_open=0` 且必改清零,否则拒绝进入发布 |
 
-## 主控调度规则
+## 状态文件(唯一进度真相)
 
-```
-触发 → 判断该派谁 → 派 agent(附任务+相关规格) → 验收结果 → 记忆回写 → 下一步
-```
+路径固定:`设定/状态.md`,用 `templates/state.md` 初始化。字段与门禁定义见该模板;`check-state.py` 按它校验。状态文件只能在每步验收后更新对应字段,不许预填 `true`。
 
-### ① 访谈(新书第一次)
-派 **interview-architect**——三层问答问清写什么书。作者答了才往下走,禁止脑补。产出 `设定/项目档案.md`。
+默认值(已定死,项目档案可覆盖并写回状态):审计间隔 10 章;伏笔逾期 = 超过计划回收章 5 章;返工上限 2 轮,仍不过交作者裁决;成章字数线默认 3500 字,建项目时按书在 `chapter_min_words` 定死。
 
-### ② 资料拆分(访谈定题后)
-派 **setup-architect**——按 00b/00c 生成全套项目文档(风格指南/世界观/角色总谱/大纲/记忆系统)。资料=唯一真相源。
+## 五阶段门禁表
 
-### ③ 规格技法(写作时按需)
-正文写手/敏感场景师按需挂载对应规格(见下"规格索引"表)。主控负责:涉敏感场景→派 scene-specialist;正常章节→novel-writer。
-
-### ④ 写作循环(每章)
-1. **写前**:主控让 memory-keeper 提供记忆(圣经/时间线/伏笔/上一章末状态)+ 让 novel-writer 读本章结构文档+上章衔接
-2. **写中**:novel-writer 按视角/反AI/人物/节奏/场景交互执行;涉敏感场景→scene-specialist 专项
-3. **写后**:novel-writer 完稿自查(07+13)→ **主控必须派 paragraph-reviewer 独立质检**(不写只审,防自我盲区)→ 通过后 memory-keeper 回写
-4. **连续**:每N章派 memory-keeper 一致性审计
-
-### ⑤ 修订与发布(初稿完成后)
-派 **release-officer**——冷却期→修订五层→Beta阅读→投稿材料→平台适配→存稿上架→导出。
-
-## 规格索引(agents 挂载用)
-
-| 文件 | 内容 | 何时读 | 挂载 agent |
+| 阶段 | 进入条件 | 必交产物 | 验收门 |
 |---|---|---|---|
-| references/00-interview.md | 访谈三层问答 | 新书访谈 | interview-architect |
-| references/00b-project-setup.md | 资料拆分流程 | 资料拆分 | setup-architect |
-| references/00c-genre-docs.md | 题材→文档自动装配 | 资料拆分 | setup-architect |
-| references/01-pov.md | 视角铁律 | 每章必读 | novel-writer |
-| references/02-character.md | 人物描写+社会地位 | 每章必读 | novel-writer/setup-architect |
-| references/02b-description-dimensions.md | 描写维度技法 | 涉描写时 | novel-writer/setup-architect |
-| references/03-pacing.md | 节奏(七段式/章末钩子) | 每章必读 | novel-writer |
-| references/03b-style.md | 写作风格 | 每章必读 | novel-writer |
-| references/04-anti-ai.md | 反AI味+禁词表 | 每章必读 | novel-writer |
-| references/05-sensitive.md | 暴力/创伤/非自愿 | 仅当涉及 | scene-specialist |
-| references/05b-sex-scenes.md | 性场景规格 | 成人向含性描写 | scene-specialist |
-| references/06-worldbuilding.md | 世界观对齐 | 玄幻/修炼用 | setup-architect/novel-writer |
-| references/07-checklists.md | 完稿检查清单 | 完稿必读 | paragraph-reviewer |
-| references/08-hook-payoff.md | 爽点设计 | 网文用 | novel-writer |
-| references/09-export.md | 平台导出 | 发布用 | release-officer |
-| references/10-chapter-split.md | 章节拆分 | 单章超长时 | novel-writer |
-| references/11-writers-craft.md | 34位作家技法库 | 求具体技法时 | novel-writer |
-| references/12-genre-styles.md | 8大类型风格+修炼体系 | 定类型/构世界观 | setup-architect |
-| references/13-pitfalls.md | 避坑清单(13坑) | 完稿自审必读 | paragraph-reviewer |
-| references/14-revision.md | 修订五层 | 初稿完成后 | release-officer/paragraph-reviewer |
-| references/15-market-research.md | 市场调研 | 开书前 | release-officer/interview-architect |
-| references/16-golden-three.md | 黄金三章 | 写开篇三章前 | novel-writer/release-officer |
-| references/17-platform.md | 平台适配 | 发布前 | release-officer |
-| references/18-story-structure.md | 故事结构模板库 | 写大纲时 | setup-architect |
-| references/19-reader-feedback.md | Beta阅读 | 定稿前 | release-officer |
-| references/20-pitch-materials.md | 投稿材料 | 发布前 | release-officer |
-| references/21-update-cadence.md | 存稿节奏 | 连载/签约后 | release-officer |
-| references/22-scene-interaction.md | 场景人物交互 | 每章必读 | novel-writer |
-| references/23-prose-expression.md | 文笔七维度 | 初稿后打磨 | novel-writer |
-| references/24-group-sex.md | 自愿多人性场景 | 仅当涉及 | scene-specialist |
-| references/25-body-anatomy.md | 人体档案全维度 | 建档必读 | setup-architect/scene-specialist |
-| references/26-paragraph-review.md | 段落审查十七维度 | 完稿逐段过筛 | paragraph-reviewer |
+| 1 访谈立项 | 无状态文件 | `设定/项目档案.md`(9 字段全非空,含成章字数线) | check-state 查字段非空 → `interview_done=true` |
+| 2 资料拆分 | `interview_done` | `设定/` 下风格指南/世界观/角色总谱/大纲 + `设定/记忆/` 七文件;风格指南含范文片段 | 文件齐全 + 范文非空 → `setup_done=true` |
+| 3 规格技法 | 无独立进入门(写作时按需) | 无产物;只加载派活包点名的 references 条目 | 不整份必读;读了哪条写回派活包 `refs_loaded` |
+| 4 写作循环 | `setup_done` | 每章六步产物(见下) | 每步过门才进下一步;定稿事务后全门绿才写下章 |
+| 5 修订发布 | 全书定稿且 `issues_open=0` | 定稿包、投稿材料、平台适配、存稿计划、导出 | check-state 查 issues 清零 + 必改清零 |
 
-## 核心铁律(主控派活前默念)
+`stage` 只能取 `interview | setup | writing | revision | release`,且只能前进,不能回退(返工留在本阶段内)。
 
-1. **访谈先行**:没访谈不写正文(派 interview-architect)
-2. **资料是唯一真相源**:写作时从资料库查,不现场脑补
-3. **视角=写谁就是谁**:人称/称呼/词汇跟随视角人物
-4. **反AI味**:禁词(然后/接着/于是/说不清/莫名)+禁转述词(她想/她觉得)+禁上帝视角
-5. **完稿必核**:每章完稿派 paragraph-reviewer 独立质检(07+13+26),不达标不交付
-6. **敏感场景路由**:受众尺度决定是否派 scene-specialist——自愿多人读24,非自愿读05b §4
-7. **避坑必查**:完稿自审对照 13-pitfalls(群像/视角跳切/威胁缺位/身体差异化/对话禁词等)
-8. **人物同场必交互**:对照 22-scene-interaction——对话为关系服务/表情有落点/关系温度跨章一致
-9. **文笔必打磨**:对照 23-prose-expression——七维度打磨(语句通顺/优美表达/段落逻辑/全章连贯/留白/虚实/品性)
-10. **自愿多人必掌场**:对照 24-group-sex——掌场者指挥/摆位非旁观/展示差异化/逐房独立戏路/技巧控场
-11. **写人就是人**:对照 25-body-anatomy——角色卡建全维度身体档案,差异化不互抄,正文只写被看见的
-12. **逐段过筛**:完稿后 paragraph-reviewer 按 26 号逐段十七维度审查——段级问题段级拦,再整章复查
-13. **记忆必回写**:每章写完 memory-keeper 回写(章节摘要/伏笔/时间线/canon/issues)——记忆=连续性真相源
+## 写作循环:每章六步(每步一个产物)
 
-## 主控验收标准(agent 交付后必查)
+1. **定结构**(setup-architect):产出 `设定/章节结构/第X章_结构.md`(模板 `templates/chapter-structure.md`,9 项齐全,含场景节拍表)。门:`chapter_structure_done=true`。
+2. **备读取包**(memory-keeper):产出 `草稿/第X章_读取包.md`——上一章末状态、相关伏笔、相关 canon、时间线位置,**只给摘录**,不让写手全量读记忆。门:`memory_read_done=true`。
+3. **写草稿**(novel-writer;本章结构标记敏感场景时先由 scene-specialist 交场景段):只写 `草稿/第X章_标题.md`,按场景节拍成段,不按大纲分点扩写。门:`draft_done=true`。
+4. **自查**(写手+脚本):07 清单勾选 + `python scripts/check-chapter.py 草稿/第X章_标题.md --min-words <状态值>` 退出码 0。门:`script_pass=true`。
+5. **独立审**(paragraph-reviewer):产出 `审查/第X章_审查表.md`(模板 `templates/review-table.md`)。**必改未处理必须为 0 才过**;警告项登记 issues 可放行;返工回第 3 步,最多 2 轮(`review_rounds_this_chapter`,>2 且未过 = 交作者裁决,状态停在本步)。门:`reviewer_pass=true`。
+6. **定稿事务**(主控单点执行,禁止任何人跳步):草稿移入 `正文/` → 写手交 `草稿/第X章_回写包.md`(模板 `templates/writeback-packet.md`)→ 记忆官凭回写包更新记忆系统与 `issues_open` → 更新状态 → 跑 check-state.py 全绿才进下一章。门:`memory_writeback_done=true`。
 
-- agent 输出是否达标?(小说:check 全绿/正文一体;设定:唯一真相源)
-- 涉敏感场景:scene-specialist 交付的 05b 自查勾选了吗?
-- 完稿:paragraph-reviewer 的审查表(十七维度)有 ⚠️/❌ 未处理吗?
-- 记忆:memory-keeper 回写了吗?上一章末状态/伏笔状态对得上吗?
-- 不达标→派回对应 agent 返工(task_id 续会话),不自己代笔
+周期审计:每满 10 章(`chapter_count_done - last_audit_chapter >= 10`)或伏笔逾期(超计划回收章 5 章未收)触发一致性审计(memory-keeper),报告落 `审查/审计_第X章.md`,完成后更新 `last_audit_chapter`。到期未审时 check-state 非零退出,禁止进入 5 与下一章。
 
-## 支持文件说明
+## 反工程腔(可查,不是提醒)
 
-- `agents/`:7 个子代理定义(安装时复制到运行时的 agent 目录,见 README)
-- `templates/`:生成项目资料文件时套用模板
-- `scripts/check-chapter.py`:章节字数/禁词自动检查(写完跑一遍)
-- `examples/`:视角/人物/对话/风格示范,不确定时参考
+- 派活一律给**场景节拍表**(地点/在场/视角/目标/阻力/转折/落点),不给"本章大纲分点";写手按节拍写,不按提纲扩写。
+- **章首 300 字禁背景总述**,必须落到动作/对白/感官细节;**章末禁总结式收束**,必须落在画面、台词或未完成动作上。check-chapter.py 查章首总述标记与章末总结句式。
+- 情绪直给计数:转述词/心理滤镜句(词表见 `references/07-checklists.md`,脚本同源)命中即必改,不许用"她感到……"替代动作与对白。
+- 同场有人时对白缺位、表情无落点 = 必改(对照 `references/22-scene-interaction.md` 勾选计数)。
+- 段长/句长波动由脚本给数值,审查官只判是否落在风格指南设定区间,不写"节奏不好"这类无法返工的评语。
+
+## 角色常驻与触发
+
+- **每章必经**:主控(SKILL 路由)、novel-writer、paragraph-reviewer、memory-keeper。
+- **阶段触发**:interview-architect(开书)、setup-architect(建资料 + 每章第 1 步定结构)、release-officer(阶段 5)。
+- **条件触发**:scene-specialist(项目档案受众尺度为成人向/黑暗向 **且** 当章结构标记敏感场景)。全年龄项目永不触发。
+
+## 单模降级(宿主不能派子代理时)
+
+同一模型按六步自演,但必须留痕且分离:
+
+1. 第 3 步与第 5 步之间,先把草稿文件落盘,再用 `templates/review-table.md` 换审查视角重读打分,不许边写边审混在同一遍回复里;
+2. 回写包仍只由"记忆官步骤"凭包更新记忆,写手步骤不许直接改记忆文件;
+3. check-state.py / check-chapter.py 照跑,非零退出照样停。降级只降并发,不降产物与门禁。
+
+## 附录:references 按需索引(只读派活包点名的)
+
+01-pov / 02-character / 03-pacing / 03b-style / 04-anti-ai / 22-scene-interaction:写手每章按派活包点名读对应节;02b-description-dimensions:涉描写时;08-hook-payoff:网文爽点章;16-golden-three:开篇三章前;05-sensitive / 05b-sex-scenes / 24-group-sex / 25-body-anatomy:scene-specialist 触发时按场景类型读;26-paragraph-review / 13-pitfalls / 07-checklists:审查官;14-revision / 19-reader-feedback / 20-pitch-materials / 17-platform / 21-update-cadence / 09-export:release-officer;00-interview:interview-architect;00b-project-setup / 00c-genre-docs / 12-genre-styles / 18-story-structure / 06-worldbuilding:setup-architect;其余(10-chapter-split 超长拆章、11-writers-craft 求技法、15-market-research 商业化定位、23-prose-expression 打磨、27 以后新增)按任务点名加载,不常驻。
 
 ## When NOT to use
 
 - 非小说创作(诗歌/散文/剧本)——用对应专项
-- 纯内容改写无创作诉求——直接改
-- 用户只是讨论剧情不要求动笔——访谈即可,不生成资料
+- 纯内容改写无创作诉求——直接改,不走状态机
+- 用户只是讨论剧情不要求动笔——只读查询,不改状态、不生成资料
